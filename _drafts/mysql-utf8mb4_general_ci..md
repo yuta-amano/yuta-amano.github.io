@@ -2,7 +2,7 @@
 
 I often use MySQL, and I usually set the tables to use utf8mb4_general_ci.
 
-I'm curious about what utf8mb4_general_ci is and what it does inside MySQL, so I decided to read the source code.
+I'm curious about what `utf8mb4_general_ci` is and what it does inside MySQL, so I decided to read the source code.
 
 Note: Since I am using MySQL 8.0, this article is also based on version 8.0.
 
@@ -20,4 +20,58 @@ In short:
 - a general collation
 - Case-insensitive
 
-TODO: show query examples of mysql client
+Example:
+
+```SQL
+ysql> CREATE TABLE users (
+    ->   id INT AUTO_INCREMENT PRIMARY KEY,
+    ->   name VARCHAR(255) NOT NULL
+    -> ) DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+Query OK, 0 rows affected (0.03 sec)
+
+mysql> insert into users (name) values ("abc"), ("ABC"), ("abc "), ("ＡＢＣ");
+
+Query OK, 4 rows affected (0.00 sec)
+
+mysql> select * from users where name = "abc";
++----+------+
+| id | name |
++----+------+
+|  1 | abc  |
+|  2 | ABC  |
+|  3 | abc  |
++----+------+
+
+mysql> select * from users where name = "ABC";
++----+------+
+| id | name |
++----+------+
+|  1 | abc  |
+|  2 | ABC  |
+|  3 | abc  |
++----+------+
+3 rows in set (0.00 sec)
+```
+
+# Character Set Definition
+
+The definition of `utf8mb4_general_ci` is here: https://github.com/mysql/mysql-server/blob/mysql-8.0.46/strings/ctype-utf8.cc?utm_source=chatgpt.com#L7758-L7792
+
+There are many members, so I will focus on `&my_collation_utf8mb4_general_ci_handler`.
+
+The definition of `my_collation_utf8mb4_general_ci_handler` is here: https://github.com/mysql/mysql-server/blob/mysql-8.0.46/strings/ctype-utf8.cc?utm_source=chatgpt.com#L7702-L7714
+
+Here is what each function is for:
+
+| function | description |
+| --- | --- |
+| `my_strnncoll_utf8mb4` | Compares two strings |
+| `my_strnncollsp_utf8mb4` | Compares two strings using PAD SPACE |
+| `my_strnxfrm_unicode` | Creates a comparable sort key |
+| `my_strnxfrmlen_utf8mb4` | Calculates the sort key length |
+| `my_like_range_mb` | Creates a search range for `LIKE` |
+| `my_wildcmp_utf8mb4` | Compares strings using wildcards (`%`) |
+| `my_strcasecmp_utf8mb4` |  |
+| `my_instr_mb` |  |
+| `my_hash_sort_utf8mb4` |  |
+| `my_propagate_complex` |  |
