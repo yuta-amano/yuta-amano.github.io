@@ -55,11 +55,13 @@ mysql> select * from users where name = "ABC";
 
 # Character Set Definition
 
-The definition of `utf8mb4_general_ci` is here: https://github.com/mysql/mysql-server/blob/mysql-8.0.46/strings/ctype-utf8.cc?utm_source=chatgpt.com#L7758-L7792
+The definition of `utf8mb4_general_ci` is here: https://github.com/mysql/mysql-server/blob/mysql-8.0.46/strings/ctype-utf8.cc#L7758-L7792
 
 There are many members, so I will focus on `&my_collation_utf8mb4_general_ci_handler`.
 
-The definition of `my_collation_utf8mb4_general_ci_handler` is here: https://github.com/mysql/mysql-server/blob/mysql-8.0.46/strings/ctype-utf8.cc?utm_source=chatgpt.com#L7702-L7714
+`my_collation_utf8mb4_general_ci_handler` is an instance of `MY_COLLATION_HANDLER` and defines how strings in this collation are compared and sorted. 
+
+The definition of `my_collation_utf8mb4_general_ci_handler` is here: https://github.com/mysql/mysql-server/blob/mysql-8.0.46/strings/ctype-utf8.cc#L7702-L7714
 
 Here is what each function is for:
 
@@ -71,7 +73,7 @@ Here is what each function is for:
 | `my_strnxfrmlen_utf8mb4` | Calculates the sort key length |
 | `my_like_range_mb` | Creates a search range for `LIKE` |
 | `my_wildcmp_utf8mb4` | Compares strings using wildcards (`%`) |
-| `my_strcasecmp_utf8mb4` |  |
-| `my_instr_mb` |  |
-| `my_hash_sort_utf8mb4` |  |
-| `my_propagate_complex` |  |
+| `my_strcasecmp_utf8mb4` | Compares null-terminated UTF-8 strings case-insensitively |
+| `my_instr_mb` | Finds a substring within a multi-byte string |
+| `my_hash_sort_utf8mb4` | Computes a sort hash for the given key |
+| `my_propagate_complex` | Always false? |
