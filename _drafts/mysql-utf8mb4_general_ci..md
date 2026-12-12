@@ -53,6 +53,7 @@ mysql> select * from users where name = "ABC";
 3 rows in set (0.00 sec)
 ```
 
+
 # Character Set Definition
 
 The definition of `utf8mb4_general_ci` is here: https://github.com/mysql/mysql-server/blob/mysql-8.0.46/strings/ctype-utf8.cc#L7758-L7792
@@ -77,3 +78,15 @@ Here is what each function is for:
 | `my_instr_mb` | Finds a substring within a multi-byte string |
 | `my_hash_sort_utf8mb4` | Computes a sort hash for the given key |
 | `my_propagate_complex` | Always false? |
+
+This time, I will look into two main functions: `my_strnncollsp_utf8mb4` and `my_strnxfrm_unicode` .
+
+
+# my_strnncollsp_utf8mb4
+
+TODO
+
+
+# my_strnxfrm_unicode
+
+TODO
