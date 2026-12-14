@@ -264,7 +264,48 @@ static inline int bincmp_utf8mb4(const uchar *s, const uchar *se,
 
 #### Comparing the Rest
 
-TODO
+The final part of `my_strnncollsp_utf8mb4` (shown below) checks the remaining characters of s and t if their lengths are different (if they are the same, the strings are considered equal).
+
+```CPP
+  slen = (size_t)(se - s);
+  tlen = (size_t)(te - t);
+  res = 0;
+
+  if (slen != tlen) {
+    int swap = 1;
+    if (slen < tlen) {
+      slen = tlen;
+      s = t;
+      se = te;
+      swap = -1;
+      res = -res;
+    }
+    /*
+      This following loop uses the fact that in UTF-8
+      all multibyte characters are greater than space,
+      and all multibyte head characters are greater than
+      space. It means if we meet a character greater
+      than space, it always means that the longer string
+      is greater. So we can reuse the same loop from the
+      8bit version, without having to process full multibute
+      sequences.
+    */
+    for (; s < se; s++) {
+      if (*s != ' ') return (*s < ' ') ? -swap : swap;
+    }
+  }
+  return res;
+```
+
+The important part is here:
+
+```CPP
+    for (; s < se; s++) {
+      if (*s != ' ') return (*s < ' ') ? -swap : swap;
+    }
+```
+
+This code ensures that the comparison ignores trailing spaces.
 
 
 # my_strnxfrm_unicode
