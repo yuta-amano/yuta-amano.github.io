@@ -240,13 +240,27 @@ For example, depending on the current character in `s`:
 
 The internal logic of `my_mb_wc_utf8mb4` seems to go deep into Unicode, so I'll skip reading it here as well.
 
-3: TODO
+3: Compares the strings bytewise if `my_mb_wc_utf8mb4` fails and returns 0 or less.
 
-4: TODO
+`bincmp_utf8mb4` is a function that simply compares two strings using `memcmp` based on their lengths: https://github.com/mysql/mysql-server/blob/mysql-8.0.46/strings/ctype-utf8.cc#L7141
 
-5: TODO
+```CPP
+static inline int bincmp_utf8mb4(const uchar *s, const uchar *se,
+                                 const uchar *t, const uchar *te) {
+  int slen = (int)(se - s), tlen = (int)(te - t);
+  int len = std::min(slen, tlen);
+  int cmp = memcmp(s, t, len);
+  return cmp ? cmp : slen - tlen;
+}
+```
 
-6: TODO
+4: Converts the Unicode code points of `s` and `t` into collation weights using `my_tosort_unicode`.
+
+`my_tosort_unicode` returns a collation weight (sort value), which will be used for comparison later. Since the implementation of `my_tosort_unicode` requires deep knowledge of Unicode, I will skip it here as well.
+
+5: Compares the collation weights obtained in step 4 and returns the result if they differ.
+
+6: Advances to the next characters.
 
 #### Comparing the Rest
 
