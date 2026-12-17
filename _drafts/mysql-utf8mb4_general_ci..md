@@ -310,4 +310,155 @@ This code ensures that the comparison ignores trailing spaces.
 
 # my_strnxfrm_unicode
 
-TODO
+```CPP
+/*
+  Store sorting weights using 2 bytes per character.
+
+  This function is shared between
+  - utf8mb3_general_ci, utf8mb3_bin, ucs2_general_ci, ucs2_bin
+    which support BMP only (U+0000..U+FFFF).
+  - utf8mb4_general_ci, utf16_general_ci, utf32_general_ci,
+    which map all supplementary characters to weight 0xFFFD.
+*/
+size_t my_strnxfrm_unicode(const CHARSET_INFO *cs, uchar *dst, size_t dstlen,
+                           uint nweights, const uchar *src, size_t srclen,
+                           uint flags) {
+  // my_mb_wc_utf8mb3 is so common that we special-case it; short-circuit away
+  // the thunk, and get it inlined.
+  if (cs->cset->mb_wc == my_mb_wc_utf8mb3_thunk) {
+    return my_strnxfrm_unicode_tmpl(cs, Mb_wc_utf8mb3(), dst, dstlen, nweights,
+                                    src, srclen, flags);
+  } else {
+    // Fallback using a function pointer (which the compiler is unlikely
+    // to be able to optimize away).
+    Mb_wc_through_function_pointer mb_wc(cs);
+    return my_strnxfrm_unicode_tmpl(cs, mb_wc, dst, dstlen, nweights, src,
+                                    srclen, flags);
+  }
+}
+```
+
+For `my_mb_wc_utf8mb4`, execution enters the else branch. Since the actual implementation is in `my_strnxfrm_unicode_tmpl`, I will look into that function.
+
+### Definition
+
+```CPP
+/*
+  Actual implementation of my_strnxfrm_unicode, specialized by the mb_wc
+  function (ie., the function that converts multibyte characters to
+  one wide character). This is inlined because the call overhead of
+  mb_wc() would otherwise be quite large.
+*/
+template <class Mb_wc>
+static inline size_t my_strnxfrm_unicode_tmpl(const CHARSET_INFO *cs,
+                                              Mb_wc mb_wc, uchar *dst,
+                                              size_t dstlen, uint nweights,
+                                              const uchar *src, size_t srclen,
+                                              uint flags) {
+```
+
+### Arguments
+
+When I execute this SQL query against the database and table described in the "Background" section:
+```SQL
+select * from users order by name;
+```
+
+the arguments inspected in lldb look like this:
+```GDB
+* thread #40, name = 'connection', stop reason = breakpoint 1.1
+       frame #0: 0x0000000102b147f8 mysqld`my_strnxfrm_unicode(cs=0x0000000104728048, dst="\x8f\x8f..."..., dstlen=510, nweights=255, src="ＡＢＣ", srclen=9, flags=128) at ctype-utf8.cc:5109:7
+```
+
+(The actual `dst` buffer is filled with \x8f repeated dstlen (510) times, but too long, so I cut and wrote it here.)
+
+- cs: `CHARSET_INFO` (`utf8mb4_general_ci`)
+- dst: • the resulting sort key (initially filled with uninitialized `\x8f` bytes)
+- dstlen: the length of `dst` (as noted in the `my_strnxfrm_unicode` comment, it "stores sorting weights using 2 bytes per character," so `nweights * 2 = 510`)
+- nweights: `max_char_length` (in this case, users.name is varchar(255), so this is 255)
+- src: the string to convert to the sort key (in this case, it comes from `user.names`)
+- srclen: the length of `src`
+- flags: `MY_STRXFRM_PAD_TO_MAXLEN` (it comes from [here](https://github.com/mysql/mysql-server/blob/mysql-8.0.46/sql/filesort.cc#L1304))
+
+### Code
+#### Locals
+
+```CPP
+  uchar *dst0 = dst; // the pointer to the initial position of `dst`
+  uchar *de = dst + dstlen; // the pointer to the end position of `dst`
+  const uchar *se = src + srclen; // the pointer to the end position of `src`
+```
+
+#### Collation Weight Conversion
+
+This time, `if (cs->state & MY_CS_BINSORT)` evaluates to false because this is not a binary sort, so I will only check the else branch.
+
+```CPP
+    const MY_UNICASE_INFO *uni_plane = cs->caseinfo;
+
+    // Do as many whole characters as we can.
+    const size_t nweights_fast_path =
+        std::min<size_t>((de - dst) / 2, nweights); // 1
+    for (size_t i = 0; i < nweights_fast_path; ++i, --nweights) { // 1
+      my_wc_t wc;
+      int res = mb_wc(&wc, src, se); // 2
+      if (res <= 0)  // End of string, or invalid character.
+        goto pad; // 3
+      src += res;
+
+      my_tosort_unicode(uni_plane, &wc, cs->state); // 4
+
+      dst = store16be(dst, wc); // 5
+    }
+```
+
+This part converts each character in `src` into a sort key byte sequence using `my_tosort_unicode` (which I also saw in `my_strnncollsp_utf8mb4` ).
+
+1: `nweights_fast_path` is 255 in this case, so the for loop attempts to iterate 255 times.
+
+2: `mb_wc` reads one Unicode character from the current `src` pointer, converts it into a Unicode code point, and assigns it to `wc`.
+
+3: If the result of `mb_wc` indicates the end of the string or an invalid character, it jumps to the padding logic (described later).
+
+4: `my_tosort_unicode` converts the Unicode code point into a collation weight (just like in `my_strnncollsp_utf8mb4` ) and overwrites `wc` with it.
+
+5: Writes the collation weight bytes to the current `dst` pointer and advances the pointer.
+
+
+#### Padding Space
+
+The final part of `my_strnxfrm_unicode_tmpl` pads the remaining space in dst with `SPACE`s.
+
+```CPP
+pad:
+  if (dst < de && nweights)  // PAD SPACE behavior.
+    dst += my_strxfrm_pad_nweights_unicode(dst, de, nweights);
+
+  if ((flags & MY_STRXFRM_PAD_TO_MAXLEN) && dst < de)
+    dst += my_strxfrm_pad_unicode(dst, de);
+  return dst - dst0;
+```
+
+The resulting `dst` buffer from this function looks like this:
+
+```GDB
+# if src = "abc "
+(lldb) p dst
+(uchar *) 0x0000007a44430634 "\x8f\x8f\...
+(lldb) memory read --format x --size 1 --count 510 0x0000007a44430436
+0x7a44430436: 0x00 0x41 0x00 0x42 0x00 0x43 0x00 0x20
+...
+0x7a4443062e: 0x00 0x20 0x00 0x20 0x00 0x20
+
+# if src = "ABC"
+(lldb) p dst
+(uchar *) 0x0000007a44430429 "\t"
+(lldb) memory read --format x --size 1 --count 510 0x0000007a4443022b
+0x7a4443022b: 0x00 0x41 0x00 0x42 0x00 0x43 0x00 0x20
+...
+0x7a44430423: 0x00 0x20 0x00 0x20 0x00 0x20
+```
+
+(Since `dst` points to the end of the buffer at this point, memory read needs to start from the beginning of `dst`, which is `0x0000007a44430634 - 510 = 0x0000007a44430436` and `0x0000007a44430429 - 510 = 0x0000007a4443022b` .)
+
+( `0x00 0x20` is the collation weight of a space.)
