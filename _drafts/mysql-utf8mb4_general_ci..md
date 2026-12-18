@@ -462,3 +462,13 @@ The resulting `dst` buffer from this function looks like this:
 (Since `dst` points to the end of the buffer at this point, memory read needs to start from the beginning of `dst`, which is `0x0000007a44430634 - 510 = 0x0000007a44430436` and `0x0000007a44430429 - 510 = 0x0000007a4443022b` .)
 
 ( `0x00 0x20` is the collation weight of a space.)
+
+
+# Conclusion
+
+I read through part of the MySQL source code for `utf8mb4_general_ci` and confirmed that strings are treated as case-insensitive with PAD SPACE behavior.
+
+Next, I would like to explore the following topics:
+- Differences in newer MySQL versions (such as 9.7 or 26.10)
+- How indexes work with collations
+- How MySQL handles Unicode in detail
