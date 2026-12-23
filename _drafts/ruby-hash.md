@@ -176,3 +176,130 @@ return hash_alloc_flags(klass, 0, Qnil, sizeof(st_table) > sizeof(ar_table));
 ```
 
 Roughly speaking, whether `st_table` or `ar_table` is used here depends on their `struct` sizes, which vary depending on the environment Ruby runs on. In typical environments (such as Linux web servers and macOS), `ar_table` is chosen for a simple hash like `{}`.
+
+# New Hash Key
+
+Next, let's check how Ruby adds a new key-value pair to a hash.
+
+```Ruby
+irb(main):005> puts RubyVM::InstructionSequence.compile('a = {}; a[:b] = 1').disasm
+== disasm: #<ISeq:<compiled>@<compiled>:1 (1,0)-(1,17)>
+local table (size: 1, argc: 0 [opts: 0, rest: -1, post: 0, block: -1, kw: -1@-1, kwrest: -1])
+[ 1] a@0
+0000 newhash                                0                         (   1)[Li]
+0002 setlocal_WC_0                          a@0
+0004 putnil
+0005 getlocal_WC_0                          a@0
+0007 putobject                              :b
+0009 putobject_INT2FIX_1_
+0010 setn                                   3
+0012 opt_aset                               <calldata!mid:[]=, argc:2, ARGS_SIMPLE>[CcCr]
+0014 pop
+0015 leave
+=> nil
+```
+
+The definition of `Hash#[]=` is here:
+
+https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L7393
+```C
+    rb_define_method(rb_cHash, "[]=", rb_hash_aset, 2);
+```
+
+The definition of `rb_hash_aset` is here:
+
+https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L2922-L2965
+```C
+/*
+ *  call-seq:
+ *    self[key] = object -> object
+ *
+ *  Associates the given +object+ with the given +key+; returns +object+.
+ *
+ *  Searches for a hash key equivalent to the given +key+;
+ *  see {Hash Key Equivalence}[rdoc-ref:Hash@Hash+Key+Equivalence].
+ *
+ *  If the key is found, replaces its value with the given +object+;
+ *  the ordering is not affected
+ *  (see {Entry Order}[rdoc-ref:Hash@Entry+Order]):
+ *
+ *    h = {foo: 0, bar: 1}
+ *    h[:foo] = 2 # => 2
+ *    h[:foo]     # => 2
+ *
+ *  If +key+ is not found, creates a new entry for the given +key+ and +object+;
+ *  the new entry is last in the order
+ *  (see {Entry Order}[rdoc-ref:Hash@Entry+Order]):
+ *
+ *    h = {foo: 0, bar: 1}
+ *    h[:baz] = 2 # => 2
+ *    h[:baz]     # => 2
+ *    h           # => {:foo=>0, :bar=>1, :baz=>2}
+ *
+ *  Related: #[]; see also {Methods for Assigning}[rdoc-ref:Hash@Methods+for+Assigning].
+ */
+
+VALUE
+rb_hash_aset(VALUE hash, VALUE key, VALUE val)
+{
+    bool iter_p = hash_iterating_p(hash); // 1
+
+    rb_hash_modify(hash); // 2
+
+    if (!RHASH_STRING_KEY_P(hash, key)) {
+        RHASH_UPDATE_ITER(hash, iter_p, key, hash_aset, val);
+    }
+    else {
+        RHASH_UPDATE_ITER(hash, iter_p, key, hash_aset_str, val);
+    }
+    return val;
+}
+```
+
+#### 1: the definition of `hash_iterating_p` is here: https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L1333-L1337
+
+```C
+static inline bool
+hash_iterating_p(VALUE hash)
+{
+    return iter_lev_in_flags(hash) > 0;
+}
+
+static inline unsigned long
+iter_lev_in_flags(VALUE hash)
+{
+    return (unsigned long)((RBASIC(hash)->flags >> RHASH_LEV_SHIFT) & RHASH_LEV_MAX);
+}
+```
+
+It checks whether the hash is currently being iterated over. For example, modifying a hash during iteration raises an error like this:
+
+TODO: これらはUPDATE_CALLBACKで説明した方がわかりやすい説
+```Ruby
+irb(main):002> h = { a: 1, b: 2 }
+irb(main):003> 
+irb(main):004* h.each do |key, value|
+irb(main):005*   h[:c] = 3
+irb(main):006> end
+(irb):5:in 'block in <top (required)>': can't add a new key into hash during iteration (RuntimeError)
+        from (irb):4:in 'Hash#each'
+        from (irb):4:in '<main>'
+        from -e:1:in '<main>'
+```
+
+```Ruby
+irb(main):007> h = { a: 1, b: 2 }
+irb(main):008> 
+irb(main):009* h.each do |key, value|
+irb(main):010*   h[key] = value * 2
+irb(main):011> end
+=> {a: 2, b: 4}
+```
+
+
+https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L1716-L1718
+```C
+#define RHASH_UPDATE_ITER(h, iter_p, key, func, a) do { \
+    tbl_update((h), (key), UPDATE_CALLBACK(iter_p, func), (st_data_t)(a)); \
+} while (0)
+```
