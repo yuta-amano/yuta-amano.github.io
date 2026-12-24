@@ -246,7 +246,7 @@ rb_hash_aset(VALUE hash, VALUE key, VALUE val)
 
     rb_hash_modify(hash); // 2
 
-    if (!RHASH_STRING_KEY_P(hash, key)) {
+    if (!RHASH_STRING_KEY_P(hash, key)) { // 3
         RHASH_UPDATE_ITER(hash, iter_p, key, hash_aset, val);
     }
     else {
@@ -256,7 +256,9 @@ rb_hash_aset(VALUE hash, VALUE key, VALUE val)
 }
 ```
 
-#### 1: the definition of `hash_iterating_p` is here: https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L1333-L1337
+#### 1
+
+The definition of `hash_iterating_p` is here: https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L1333-L1337
 
 ```C
 static inline bool
@@ -272,9 +274,49 @@ iter_lev_in_flags(VALUE hash)
 }
 ```
 
-It checks whether the hash is currently being iterated over. For example, modifying a hash during iteration raises an error like this:
+It checks whether the hash is currently being iterated over. I will see why this check is done here later.
 
-TODO: これらはUPDATE_CALLBACKで説明した方がわかりやすい説
+#### 2
+
+The definition of `rb_hash_modify` is here: https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L1610
+
+```C
+static void
+rb_hash_modify(VALUE hash)
+{
+    rb_hash_modify_check(hash);
+}
+
+static void
+rb_hash_modify_check(VALUE hash)
+{
+    rb_check_frozen(hash);
+}
+```
+
+So if the hash is frozen, of course, it cannot be modified.
+
+```Ruby
+irb(main):012> h = { a: 1 }.freeze
+=> {a: 1}
+irb(main):013> h[:a] = 2
+(irb):13:in '<main>': can't modify frozen Hash: {a: 1} (FrozenError)
+        from -e:1:in '<main>'
+```
+
+#### 3
+
+TODO: RHASH_STRING_KEY_Pについて
+
+https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L1716-L1718
+```C
+#define RHASH_UPDATE_ITER(h, iter_p, key, func, a) do { \
+    tbl_update((h), (key), UPDATE_CALLBACK(iter_p, func), (st_data_t)(a)); \
+} while (0)
+```
+
+For example, modifying a hash during iteration raises an error like this:
+
 ```Ruby
 irb(main):002> h = { a: 1, b: 2 }
 irb(main):003> 
@@ -294,12 +336,4 @@ irb(main):009* h.each do |key, value|
 irb(main):010*   h[key] = value * 2
 irb(main):011> end
 => {a: 2, b: 4}
-```
-
-
-https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L1716-L1718
-```C
-#define RHASH_UPDATE_ITER(h, iter_p, key, func, a) do { \
-    tbl_update((h), (key), UPDATE_CALLBACK(iter_p, func), (st_data_t)(a)); \
-} while (0)
 ```
