@@ -247,7 +247,7 @@ rb_hash_aset(VALUE hash, VALUE key, VALUE val)
     rb_hash_modify(hash); // 2
 
     if (!RHASH_STRING_KEY_P(hash, key)) { // 3
-        RHASH_UPDATE_ITER(hash, iter_p, key, hash_aset, val);
+        RHASH_UPDATE_ITER(hash, iter_p, key, hash_aset, val); // 4
     }
     else {
         RHASH_UPDATE_ITER(hash, iter_p, key, hash_aset_str, val);
@@ -306,14 +306,53 @@ irb(main):013> h[:a] = 2
 
 #### 3
 
-TODO: RHASH_STRING_KEY_Pについて
+`RHASH_STRING_KEY_P` checks whether a key is a `String`. Since I'm using a `Symbol` key this time, execution enters the `if` branch.
 
-https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L1716-L1718
+#### 4
+
+The definition of `RHASH_UPDATE_ITER` is here: https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L1716-L1718
+
 ```C
 #define RHASH_UPDATE_ITER(h, iter_p, key, func, a) do { \
     tbl_update((h), (key), UPDATE_CALLBACK(iter_p, func), (st_data_t)(a)); \
 } while (0)
 ```
+
+`hash_aset` : https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L2893
+
+```C
+static int
+hash_aset(st_data_t *key, st_data_t *val, struct update_arg *arg, int existing)
+{
+    *val = arg->arg;
+    return ST_CONTINUE;
+}
+```
+
+`tbl_update` : https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L1695
+
+```C
+static int
+tbl_update(VALUE hash, VALUE key, tbl_update_func func, st_data_t optional_arg)
+{
+    struct update_arg arg = {
+        .arg = optional_arg,
+        .func = func,
+        .hash = hash,
+        .key  = key,
+        .value = 0
+    };
+
+    int ret = rb_hash_stlike_update(hash, key, tbl_update_modify, (st_data_t)&arg);
+
+    /* write barrier */
+    RB_OBJ_WRITTEN(hash, Qundef, arg.key);
+    if (arg.value) RB_OBJ_WRITTEN(hash, Qundef, arg.value);
+
+    return ret;
+}
+```
+
 
 For example, modifying a hash during iteration raises an error like this:
 
