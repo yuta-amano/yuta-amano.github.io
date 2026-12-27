@@ -387,8 +387,6 @@ I just checked `_noinsert`, which is about updating an existing key, but what I'
 
 ### hash_aset and tbl_update
 
-Now I will see the main logic.
-
 `hash_aset` : https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L2893
 
 ```C
@@ -399,6 +397,8 @@ hash_aset(st_data_t *key, st_data_t *val, struct update_arg *arg, int existing)
     return ST_CONTINUE;
 }
 ```
+
+This simply sets `val` for `key` to `arg->arg`. It's called via `rb_hash_aset` -> `RHASH_UPDATE_ITER` -> `tbl_update`.
 
 `tbl_update` : https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L1695
 
@@ -424,4 +424,41 @@ tbl_update(VALUE hash, VALUE key, tbl_update_func func, st_data_t optional_arg)
 }
 ```
 
+At the beginning of `tbl_update`, `update_arg` is initialized using the arguments passed down from `RHASH_UPDATE_ITER(hash, iter_p, key, hash_aset, val) -> tbl_update(hash, key, hash_aset_insert, (st_data_t)(val))` :
+- `.arg` : `val` (the new value to set)
+- `.func` : `hash_aset_insert`
+-  `.hash` : the target `hash`
+-  `.key` : the target `key`
 
+then calls `rb_hash_stlike_update` with that `update_arg` .
+
+`rb_hash_stlike_update` : https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L1652
+
+```C
+int
+rb_hash_stlike_update(VALUE hash, st_data_t key, st_update_callback_func *func, st_data_t arg)
+{
+    if (RHASH_AR_TABLE_P(hash)) {
+        int result = ar_update(hash, key, func, arg);
+        if (result == -1) {
+            ar_force_convert_table(hash, __FILE__, __LINE__);
+        }
+        else {
+            return result;
+        }
+    }
+
+    return st_update(RHASH_ST_TABLE(hash), key, func, arg);
+}
+```
+
+Now I've found `ar_update` and `st_update`, and they should be the main logic for updating hashes.
+
+In the next section, I'll follow `ar_update` rather than `st_update`, since what I want to explore this time is how a simple hash works.
+
+(The rest of `tbl_update`, which calls `RB_OBJ_WRITTEN`, is related to `GC`, so I've left it out of scope for this article.)
+
+
+### ar_update
+
+TODO
