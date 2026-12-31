@@ -412,7 +412,7 @@ irb(main):011> end
 => {a: 2, b: 4}
 ```
 
-I just checked `_noinsert`, which is about updating an existing key, but what I'd like to look into is adding a new key. That should be handled in `hash_aset` and `tbl_update`.
+I just checked `_noinsert`, which is about updating an existing key, but what I'd like to look into is adding a new key. That should be handled in `_insert`, and it just calls `hash_aset` and `tbl_update`.
 
 ### hash_aset and tbl_update
 
@@ -490,4 +490,62 @@ In the next section, I'll follow `ar_update` rather than `st_update`, since what
 
 ### ar_update
 
-TODO
+`ar_update` : https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L946
+
+I'll read this function part by part.
+
+The first part defines local variables.
+
+```C
+    int retval, existing;
+    unsigned bin = RHASH_AR_TABLE_MAX_BOUND;
+    st_data_t value = 0, old_key;
+    st_hash_t hash_value = ar_do_hash(key);
+```
+
+I wonder what the `bin` is.
+
+#### bin
+
+The description of `bin` is commended in `st.c` : https://github.com/ruby/ruby/blob/v4.0.10/st.c#L7-L101
+
+To extract the explanation of `bins` and the structure related to it:
+
+```C
+   The hash table has two arrays called *bins* and *entries*.
+
+     bins:
+    -------
+   |       |                  entries array:
+   |-------|            --------------------------------
+   | index |           |      | entry:  |        |      |
+   |-------|           |      |         |        |      |
+   | ...   |           | ...  | hash    |  ...   | ...  |
+   |-------|           |      | key     |        |      |
+   | empty |           |      | record  |        |      |
+   |-------|            --------------------------------
+   | ...   |                   ^                  ^
+   |-------|                   |_ entries start   |_ entries bound
+   |deleted|
+    -------
+```
+
+So the hash table in Ruby has two arrays, `bins` and `entries array`.
+
+Each entry of `entries array` holds `hash` (integer hash value), `key`, and `record` (value of key-value).
+
+The abstraction of `bins`:
+
+```C
+   o The bins provide access to the entries by their keys.  The
+     key hash is mapped to a bin containing *index* of the
+     corresponding entry in the entry array.
+```
+
+The role of `bins` should be indexes to access the target entry quickly. If I want to access some entries of a hash, I should get the corresponding `bins` first.
+
+In `ar_update`, it is set `RHASH_AR_TABLE_MAX_BOUND` as an initial value, which is 8 in my MacOS 64 bit environment. 
+
+```C
+unsigned bin = RHASH_AR_TABLE_MAX_BOUND;
+```
