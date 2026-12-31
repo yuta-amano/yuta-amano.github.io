@@ -549,3 +549,46 @@ In `ar_update`, it is set `RHASH_AR_TABLE_MAX_BOUND` as an initial value, which 
 ```C
 unsigned bin = RHASH_AR_TABLE_MAX_BOUND;
 ```
+
+Next, I should understand what `ar_do_hash` does.
+
+#### ar_do_hash
+
+`ar_do_hash` : https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L411
+
+It calls `rb_any_hash` -> `any_hash`, and get the hash value of the input key.
+
+`any_hash` : https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L171
+
+`any_hash` calculates and returns a hash value based on the type of the key.
+
+In my case, `a[:b] = 1`, the key is `Symbol`, so I will focus on it.
+
+```C
+static inline long
+any_hash(VALUE a, st_index_t (*other_func)(VALUE))
+{
+    VALUE hval;
+    st_index_t hnum;
+
+    switch (TYPE(a)) {
+      case T_SYMBOL:
+        if (STATIC_SYM_P(a)) {
+            hnum = a >> (RUBY_SPECIAL_SHIFT + ID_SCOPE_SHIFT);
+            hnum = rb_hash_start(hnum);
+        }
+        else {
+            hnum = RSHIFT(RSYMBOL(a)->hashval, 1);
+        }
+        break;
+      case T_FIXNUM:
+      case T_TRUE:
+      ...
+    }
+    if ((SIGNED_VALUE)hnum > 0)
+        hnum &= FIXNUM_MAX;
+    else
+        hnum |= FIXNUM_MIN;
+    return (long)hnum;
+}
+```
