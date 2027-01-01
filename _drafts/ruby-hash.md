@@ -562,7 +562,7 @@ It calls `rb_any_hash` -> `any_hash`, and get the hash value of the input key.
 
 `any_hash` calculates and returns a hash value based on the type of the key.
 
-In my case, `a[:b] = 1`, the key is `Symbol`, so I will focus on it.
+In my case, `a[:b] = 1`, the key is a static `symbol`, so I will focus on it.
 
 ```C
 static inline long
@@ -578,8 +578,7 @@ any_hash(VALUE a, st_index_t (*other_func)(VALUE))
             hnum = rb_hash_start(hnum);
         }
         else {
-            hnum = RSHIFT(RSYMBOL(a)->hashval, 1);
-        }
+        ...
         break;
       case T_FIXNUM:
       case T_TRUE:
@@ -602,4 +601,12 @@ dynamic_symbol = "this_will_be_dynamic_symbol".to_sym
 # NOTE: if there is already :this_will_be_dynamic_symbol, it could be from the static one
 ```
 
+If the value is a static symbol, this code calculates the hash value:
+
+```C
+hnum = a >> (RUBY_SPECIAL_SHIFT + ID_SCOPE_SHIFT);
+hnum = rb_hash_start(hnum);
+```
+
+This gets the ID of the static symbol and use it as the hash value. (I think I will flow this "getting ID from VALUE" logic in another article because it seems to be quite deep and interesting.)
 
