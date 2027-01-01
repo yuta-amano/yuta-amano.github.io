@@ -592,3 +592,14 @@ any_hash(VALUE a, st_index_t (*other_func)(VALUE))
     return (long)hnum;
 }
 ```
+
+`STATIC_SYM_P` checks whether the symbol value is static or dynamic. A static or dynamic symbol is like this:
+
+```Ruby
+static_symbol = :this_is_static_symbol
+
+dynamic_symbol = "this_will_be_dynamic_symbol".to_sym
+# NOTE: if there is already :this_will_be_dynamic_symbol, it could be from the static one
+```
+
+
