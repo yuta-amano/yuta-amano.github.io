@@ -550,6 +550,67 @@ In `ar_update`, it is set `RHASH_AR_TABLE_MAX_BOUND` as an initial value, which 
 unsigned bin = RHASH_AR_TABLE_MAX_BOUND;
 ```
 
+`bin` will be set by `ar_find_entry` in `ar_update`: https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L960
+
+```C
+bin = ar_find_entry(hash, hash_value, key);
+```
+
+`ar_find_entry` and related functions:
+
+```C
+static unsigned
+ar_find_entry(VALUE hash, st_hash_t hash_value, st_data_t key)
+{
+    ar_hint_t hint = ar_do_hash_hint(hash_value);
+    return ar_find_entry_hint(hash, hint, key);
+}
+
+static inline ar_hint_t
+ar_do_hash_hint(st_hash_t hash_value)
+{
+    return (ar_hint_t)hash_value;
+}
+
+// Returns the bin index if found, RHASH_AR_TABLE_MAX_BOUND if not found,
+// or RHASH_AR_TABLE_CONVERTED_TO_ST_TABLE if #eql? or a Thread converted the hash to st_table.
+static unsigned
+ar_find_entry_hint(VALUE hash, ar_hint_t hint, st_data_t key)
+{
+    /* if table is NULL, then bound also should be 0 */
+
+    for (unsigned i = 0; i < RHASH_AR_TABLE_BOUND(hash); i++) {
+        const ar_hint_t *hints = RHASH_AR_TABLE(hash)->ar_hint.ary;
+        if (hints[i] == hint) {
+            ar_table_pair *pair = RHASH_AR_TABLE_REF(hash, i);
+            int eq = ar_equal(key, pair->key);
+            if (UNLIKELY(!RHASH_AR_TABLE_P(hash))) {
+                return RHASH_AR_TABLE_CONVERTED_TO_ST_TABLE;
+            }
+            if (eq) {
+                return i;
+            }
+        }
+    }
+    return RHASH_AR_TABLE_MAX_BOUND;
+}
+// NOTE: I cut the `#if 0` part and some `RB_DEBUG_COUNTER_INC` because I think it is out of the main processing flow.
+
+static int
+ar_equal(VALUE x, VALUE y)
+{
+    return rb_any_cmp(x, y) == 0;
+}
+```
+
+`ar_equal` just compares two Ruby values (`rb_any_cmp` does that comparation) (if equals, then true).
+
+In the case of `ar_table`, the `hint` seems to be `hash_value` because `ar_do_hash_hint` just returns `hash_value`.
+
+`ar_find_entry_hint` iterates from 0 to `RHASH_AR_TABLE_BOUND` to search for a matching key within the hash. If the key is found, it returns the loop index (i.e., the bin index).
+
+So, `ar_find_entry` returns that bin index.
+
 Next, I should understand what `ar_do_hash` does.
 
 #### ar_do_hash
@@ -608,5 +669,141 @@ hnum = a >> (RUBY_SPECIAL_SHIFT + ID_SCOPE_SHIFT);
 hnum = rb_hash_start(hnum);
 ```
 
-This gets the ID of the static symbol and use it as the hash value. (I think I will flow this "getting ID from VALUE" logic in another article because it seems to be quite deep and interesting.)
+This gets the ID of the static symbol and use it as the hash value. (I think I will follow this "getting ID from VALUE" logic in another article because it seems to be quite deep and interesting.)
+
+I will continue the next part of `ar_update`.
+
+#### existing check (ar_find_entry)
+
+The next part checks existing of the key in the hash: https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L959-L974
+
+```C
+    if (RHASH_AR_TABLE_SIZE(hash) > 0) {
+        bin = ar_find_entry(hash, hash_value, key);
+        if (UNLIKELY(bin == RHASH_AR_TABLE_CONVERTED_TO_ST_TABLE)) {
+            return -1;
+        }
+        existing = (bin != RHASH_AR_TABLE_MAX_BOUND) ? TRUE : FALSE;
+    }
+    else {
+        existing = FALSE;
+    }
+
+    if (existing) {
+        ar_table_pair *pair = RHASH_AR_TABLE_REF(hash, bin);
+        key = pair->key;
+        value = pair->val;
+    }
+```
+
+The `else` part should be my case `a = {}; a[:b] = 1` (adding a new key to the no entry hash), but I would like to read the `if` part, too.
+
+`RHASH_AR_TABLE_SIZE` in the `if` condition checks the number of entries in the hash (`h = { a: 1, b: 2, c: 3 }`, then `RHASH_AR_TABLE_SIZE(h)` is 3).
+
+As I saw earlier, `ar_find_entry` searches for the bin index with `hash_value` and `key`. If that bin index is under `RHASH_AR_TABLE_MAX_BOUND` (max bin index), the key exists.
+
+If the key is `existing`, the existing key and value are targeted to update.
+
+Next, I will see the hash updating logic.
+
+#### update func (tbl_update_modify with hash_aset_insert)
+
+The update is done by this part of `ar_update`: https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L976
+
+```C
+retval = (*func)(&key, &value, arg, existing);
+```
+
+Now `func` is `tbl_update_modify`, and `arg->func` is `hash_aset_insert` (== `hash_aset`).
+
+`tbl_update_modify`: https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L1668
+
+```C
+static int
+tbl_update_modify(st_data_t *key, st_data_t *val, st_data_t arg, int existing)
+{
+    struct update_arg *p = (struct update_arg *)arg;
+    st_data_t old_key = *key;
+    st_data_t old_value = *val;
+    VALUE hash = p->hash;
+    int ret = (p->func)(key, val, arg, existing);
+    switch (ret) {
+      default:
+        break;
+      case ST_CONTINUE:
+        if (!existing || *key != old_key || *val != old_value) {
+            rb_hash_modify(hash);
+            p->key = *key;
+            p->value = *val;
+        }
+        break;
+      case ST_DELETE:
+        if (existing)
+            rb_hash_modify(hash);
+        break;
+    }
+
+    return ret;
+}
+```
+
+It calls `arg->func` (`p->func`) and update the hash key, and that `func` is `hash_aset`, which just sets the value to the new value and returns `ST_CONTINUE`.
+
+So the `switch` condition goes into `case ST_CONTINUE`, and it just updates the `key` and `value` in `arg` (`p`).
+
+#### insert new key (finally)
+
+The `retval` is now `ST_CONTINUE`, so the switch-case of the last part of `ar_update` also goes into `case ST_CONTINUE`.
+
+```C
+    switch (retval) {
+      case ST_CONTINUE:
+        if (!existing) {
+            if (ar_add_direct_with_hash(hash, key, value, hash_value)) {
+                return -1;
+            }
+        }
+```
+
+`ar_add_direct_with_hash` inserts a new key-value pair to the `hash`: https://github.com/ruby/ruby/blob/v4.0.10/hash.c#L796
+
+```C
+static int
+ar_add_direct_with_hash(VALUE hash, st_data_t key, st_data_t val, st_hash_t hash_value)
+{
+    unsigned bin = RHASH_AR_TABLE_BOUND(hash);
+
+    if (RHASH_AR_TABLE_SIZE(hash) >= RHASH_AR_TABLE_MAX_SIZE) {
+        return 1;
+    }
+    else {
+        if (UNLIKELY(bin >= RHASH_AR_TABLE_MAX_BOUND)) {
+            bin = ar_compact_table(hash);
+        }
+        HASH_ASSERT(bin < RHASH_AR_TABLE_MAX_BOUND);
+
+        ar_set_entry(hash, bin, key, val, hash_value);
+        RHASH_AR_TABLE_BOUND_SET(hash, bin+1);
+        RHASH_AR_TABLE_SIZE_INC(hash);
+        return 0;
+    }
+}
+
+static inline void
+ar_set_entry(VALUE hash, unsigned int index, st_data_t key, st_data_t val, st_hash_t hash_value)
+{
+    ar_table_pair *pair = RHASH_AR_TABLE_REF(hash, index);
+    pair->key = key;
+    pair->val = val;
+    ar_hint_set(hash, index, hash_value);
+}
+
+static inline void
+ar_hint_set(VALUE hash, unsigned int index, st_hash_t hash_value)
+{
+    ar_hint_set_hint(hash, index, ar_do_hash_hint(hash_value));
+}
+
+
+```
 
